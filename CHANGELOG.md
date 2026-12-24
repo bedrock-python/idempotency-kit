@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.1](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.5.0...idempotency-kit-v0.5.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* find the record of a key passed with surrounding whitespace ([#79](https://github.com/bedrock-python/idempotency-kit/issues/79)) ([be6acb6](https://github.com/bedrock-python/idempotency-kit/commit/be6acb6d74e67d44dd206470e3c6434f28c0b5f7))
+* give equal sets the same fingerprint in every process ([#80](https://github.com/bedrock-python/idempotency-kit/issues/80)) ([ecbe517](https://github.com/bedrock-python/idempotency-kit/commit/ecbe517c682b7d764acac0f0366faeb824b663b8))
+* replay results of aliased Pydantic models instead of running the action again ([#78](https://github.com/bedrock-python/idempotency-kit/issues/78)) ([9924269](https://github.com/bedrock-python/idempotency-kit/commit/9924269934b2e6310e5d237969538c3ee422ef1e))
+* save the result of a finished action when the call is cancelled ([#82](https://github.com/bedrock-python/idempotency-kit/issues/82)) ([1dd6b5c](https://github.com/bedrock-python/idempotency-kit/commit/1dd6b5c6262aab7773c16c6cd75959937dfbdc43))
+
 ## [0.5.0](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.4.1...idempotency-kit-v0.5.0) (2026-10-16)
 
 
