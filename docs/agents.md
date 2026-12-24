@@ -415,7 +415,7 @@ seconds and `"run"`.
     decorator binds the call to the signature with defaults applied, so an argument passed
     at its default and one left out agree, turns the named values into their JSON form
     (Pydantic models, dataclasses, UUIDs, datetimes and Decimals included), sorts keys and
-    hashes. A timestamp, a trace id or `self` in `fingerprint_params` makes every honest
+    the members of sets, and hashes. A list keeps its order. A timestamp, a trace id or `self` in `fingerprint_params` makes every honest
     retry a key reuse. A name the function does not have raises `TypeError` at decoration;
     a value with no JSON form raises `PydanticSerializationError` at call time.
 24. **`idempotency_fingerprint` is the coordinator's keyword, not the action's.** It is the

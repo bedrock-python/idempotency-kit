@@ -192,7 +192,7 @@ class ChargeCard:
 
 The named values are bound to the call with defaults applied, turned into their JSON form —
 Pydantic models, dataclasses, UUIDs, datetimes and Decimals included — serialised with sorted
-keys, and hashed with SHA-256. The fingerprint is stored with the record. The same key coming
+keys and sorted sets, and hashed with SHA-256. The fingerprint is stored with the record. The same key coming
 back with a different fingerprint raises `IdempotencyKeyReuseError` before the action runs,
 whether the record is completed or still pending under an in-flight reservation, so a
 retry with another payload is refused at once rather than handed someone else's result after

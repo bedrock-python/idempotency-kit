@@ -5,6 +5,10 @@ back with amount 5 and got the first charge back, with no signal that anything w
 """
 
 import asyncio
+import os
+import subprocess
+import sys
+import textwrap
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -323,3 +327,81 @@ def test__fingerprint_of__is_a_sha256_hex_digest() -> None:
     # Assert
     assert len(fingerprint) == 64
     assert int(fingerprint, 16) >= 0
+
+
+# Fingerprints payloads that hold sets and prints one digest per line. A set of strings
+# iterates in an order that depends on PYTHONHASHSEED, so each seed stands for a worker.
+_SETS_SCRIPT = textwrap.dedent(
+    """
+    from dataclasses import dataclass
+
+    from pydantic import BaseModel, ConfigDict, RootModel
+    from pydantic.alias_generators import to_camel
+
+    from idempotency_kit import fingerprint_of
+
+
+    class Item(BaseModel):
+        model_config = ConfigDict(frozen=True)
+
+        sku: str
+
+
+    class Tags(RootModel[set[str]]):
+        pass
+
+
+    class Request(BaseModel):
+        model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+        user_scopes: set[str]
+        order_items: set[Item]
+        tags: Tags
+
+
+    @dataclass
+    class Grant:
+        scopes: frozenset[str]
+
+
+    letters = set("abcdefgh")
+    print(fingerprint_of(scopes=letters))
+    print(fingerprint_of(nested={"groups": [letters, {frozenset("ab"), frozenset("cd")}]}))
+    print(fingerprint_of(dto=Request(user_scopes=letters, order_items={Item(sku=s) for s in letters}, tags=letters)))
+    print(fingerprint_of(grant=Grant(scopes=frozenset(letters))))
+    """
+)
+
+
+def _fingerprints_of_sets(hash_seed: str) -> list[str]:
+    worker = subprocess.run(  # noqa: S603 -- our own interpreter and script
+        [sys.executable, "-c", _SETS_SCRIPT],
+        env={**os.environ, "PYTHONHASHSEED": hash_seed},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return worker.stdout.split()
+
+
+def test__fingerprint_of__sets_in_two_processes__agree() -> None:
+    """A retry served by another worker carries the same set in another order, and is the same request."""
+    # Act
+    first, second = _fingerprints_of_sets("1"), _fingerprints_of_sets("2")
+
+    # Assert
+    assert len(first) == 4
+    assert first == second
+
+
+def test__fingerprint_of__different_sets__differ() -> None:
+    assert fingerprint_of(scopes={"read"}) != fingerprint_of(scopes={"read", "write"})
+
+
+def test__fingerprint_of__payload_without_sets__keeps_the_digest_stored_records_carry() -> None:
+    """Lists keep their order, and the digest is pinned: a change would refuse retries across an upgrade."""
+    # Act
+    digest = fingerprint_of(dto={"b": [2, 1], "a": {"x": None}}, n=5)
+
+    # Assert
+    assert digest == "b1a235e4da00b883d80e35b6e0dd64894a1292430755075c291db37c90c0b984"
