@@ -177,7 +177,7 @@ result = await coordinator.coordinate(
 | `PrometheusIdempotencyMetrics`, `get_idempotency_metrics` | `idempotency_kit.infra.metrics.prometheus` |
 | `BaseIdempotencySettings` | `idempotency_kit.settings` |
 | `IdempotencyProvider`, `AsyncIdempotencyCoordinatorProvider`, `AsyncRedisIdempotencyProvider`, `IdempotencySettingsProtocol` | `idempotency_kit.dishka` |
-| `MAX_KEY_LENGTH`, `MAX_OPERATION_LENGTH`, `DEFAULT_TTL_MINUTES`, `MIN_TTL_SECONDS`, `MAX_TTL_SECONDS`, `InFlightMode`, `DEFAULT_IN_FLIGHT_MODE`, `DEFAULT_IN_FLIGHT_LEASE_SECONDS`, `IN_FLIGHT_POLL_INTERVAL_SECONDS`, `StorageErrorMode`, `DEFAULT_ON_STORAGE_ERROR` | `idempotency_kit.core.constants` |
+| `MAX_KEY_LENGTH`, `MAX_OPERATION_LENGTH`, `DEFAULT_TTL_MINUTES`, `MIN_TTL_SECONDS`, `MAX_TTL_SECONDS`, `InFlightMode`, `DEFAULT_IN_FLIGHT_MODE`, `DEFAULT_IN_FLIGHT_LEASE_SECONDS`, `IN_FLIGHT_POLL_INTERVAL_SECONDS`, `CANCELLED_SAVE_TIMEOUT_SECONDS`, `StorageErrorMode`, `DEFAULT_ON_STORAGE_ERROR` | `idempotency_kit.core.constants` |
 
 ### Coordinator and domain service
 
@@ -356,6 +356,9 @@ seconds and `"run"`.
    written, and the reservation is deleted — cancellation included — so the next call with
    the same key runs the action again. If the result cannot be stored (rules 11, 13, 14) the
    reservation is deleted too, rather than holding retries for a record that never comes.
+   A cancellation that arrives after the action has returned waits for the result to be
+   saved, 5 seconds at most (`CANCELLED_SAVE_TIMEOUT_SECONDS`), and then propagates; the
+   next call replays the result.
 9. **TTLs are given in seconds and truncated to whole minutes, with a floor of one.**
    `max(1, ttl_seconds // 60)`. `ttl_seconds=3600` is an hour; `ttl_seconds=90` is one
    minute; `ttl_seconds=30` is one minute. There is no sub-minute record.

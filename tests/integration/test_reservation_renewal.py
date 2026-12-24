@@ -236,3 +236,66 @@ async def test__coordinator__action_ends_on_real_redis__no_renewal_lands_afterwa
     else:
         assert isinstance(outcomes[0], RuntimeError | asyncio.CancelledError)
         assert await redis_client.exists(storage_key) == 0
+
+
+# A process that shuts down while the result of a finished action is on its way to a store
+# that answers slowly: asyncio.run() cancels the call, and every task the call started.
+_SHUTDOWN_WHILE_SAVING_SCRIPT = textwrap.dedent(
+    """
+    import asyncio
+    import sys
+
+    from redis.asyncio import Redis
+
+    from idempotency_kit import AsyncIdempotencyCoordinator, IdempotencyDomainService, JsonResultAdapter
+    from idempotency_kit.infra.storage.redis.aio import RedisAsyncIdempotencyRepository
+
+
+    class SlowSaveRepository(RedisAsyncIdempotencyRepository):
+        async def replace(self, record):
+            await asyncio.sleep(0.5)
+            await super().replace(record)
+
+
+    async def main(host, port, key):
+        redis = Redis(host=host, port=int(port))
+        coordinator = AsyncIdempotencyCoordinator(SlowSaveRepository(redis), IdempotencyDomainService())
+        charged = asyncio.Event()
+
+        async def charge():
+            charged.set()
+            return "owner"
+
+        task = asyncio.create_task(coordinator.coordinate("payment.charge", key, 3600, JsonResultAdapter(), charge))
+        await charged.wait()
+        await asyncio.sleep(0.1)
+        return task
+
+
+    asyncio.run(main(*sys.argv[1:]), debug=True)
+    """
+)
+
+
+@pytest.mark.asyncio
+async def test__coordinator__process_shuts_down_while_saving_on_real_redis__the_result_is_kept(
+    redis_client: AsyncRedisClient, redis_container: RedisContainer
+) -> None:
+    # Arrange
+    key = str(uuid4())
+    host, port = redis_container.get_container_host_ip(), redis_container.get_exposed_port(6379)
+
+    # Act
+    owner = subprocess.run(  # noqa: S603 -- our own interpreter and script, nothing else to run meanwhile
+        [sys.executable, "-c", _SHUTDOWN_WHILE_SAVING_SCRIPT, host, str(port), key],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    stored = await RedisAsyncIdempotencyRepository(redis_client).get("payment.charge", key)
+
+    # Assert
+    assert (owner.returncode, owner.stderr) == (0, "")
+    assert stored is not None
+    assert (stored.status, stored.result) == ("completed", "owner")
