@@ -162,9 +162,12 @@ class AsyncIdempotencyCoordinator:
             return await action(*args, **kwargs)
 
         try:
-            IdempotencyIdentifiers(operation=operation, idempotency_key=idempotency_key)
+            identifiers = IdempotencyIdentifiers(operation=operation, idempotency_key=idempotency_key)
         except ValidationError as e:
             raise IdempotencyValidationError(str(e), errors=e.errors()) from e
+        # Validation strips both, and a record carries them stripped: reading or deleting under
+        # what the caller passed would miss the record this very call wrote.
+        operation, idempotency_key = identifiers.operation, identifiers.idempotency_key
 
         if self._in_flight == "run":
             return await self._coordinate_unreserved(

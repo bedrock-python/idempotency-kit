@@ -525,3 +525,45 @@ async def test__coordinator__renewal_in_flight_when_the_action_ends__lands_befor
     stored = await repository.get("op", "key")
     assert stored is not None
     assert (stored.status, stored.result) == ("completed", "done")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_flight", ["wait", "raise", "run"])
+@pytest.mark.parametrize(
+    ("operation", "key"),
+    [("payment.charge", " order-42\n"), (" payment.charge ", "order-42")],
+    ids=["key", "operation"],
+)
+async def test__coordinator__identifier_with_surrounding_whitespace__the_retry_replays_the_stored_result(
+    redis_repository: RedisAsyncIdempotencyRepository, operation: str, key: str, in_flight: InFlightMode
+) -> None:
+    """The record goes in under the stripped identifiers, so the read has to look there as well."""
+    # Arrange
+    coordinator = AsyncIdempotencyCoordinator(
+        redis_repository, IdempotencyDomainService(), in_flight=in_flight, in_flight_lease_seconds=1
+    )
+    provider = _Provider(delay=0)
+
+    # Act
+    first = await coordinator.coordinate(operation, key, 3600, JsonResultAdapter(), provider.charge, 1999)
+    retry = await coordinator.coordinate(operation, key, 3600, JsonResultAdapter(), provider.charge, 1999)
+
+    # Assert
+    assert first == retry == {"charge_id": "ch_1", "amount": 1999}
+    assert provider.charges == ["ch_1"]
+
+
+@pytest.mark.asyncio
+async def test__coordinator__action_raises_under_a_key_with_whitespace__releases_the_reservation(
+    redis_repository: RedisAsyncIdempotencyRepository, fake_redis: AsyncRedisClient
+) -> None:
+    # Arrange
+    coordinator = AsyncIdempotencyCoordinator(redis_repository, IdempotencyDomainService())
+    action = AsyncMock(side_effect=RuntimeError("provider down"))
+
+    # Act
+    with pytest.raises(RuntimeError, match="provider down"):
+        await coordinator.coordinate("payment.charge", " order-42 ", 3600, JsonResultAdapter(), action)
+
+    # Assert
+    assert await fake_redis.keys("*") == []
