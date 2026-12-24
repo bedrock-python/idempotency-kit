@@ -119,12 +119,13 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
         else:
             return record
 
-    def _validate_inputs(self, operation: str, idempotency_key: str) -> None:
-        """Validate input parameters using domain model."""
+    def _validate_inputs(self, operation: str, idempotency_key: str) -> tuple[str, str]:
+        """Validate the identifiers with the domain model; returns them stripped, as a record carries them."""
         try:
-            IdempotencyIdentifiers(operation=operation, idempotency_key=idempotency_key)
+            identifiers = IdempotencyIdentifiers(operation=operation, idempotency_key=idempotency_key)
         except ValidationError as e:
             raise IdempotencyValidationError(str(e), errors=e.errors()) from e
+        return identifiers.operation, identifiers.idempotency_key
 
     async def get(self, operation: str, idempotency_key: str) -> IdempotencyRecord | None:
         """Retrieve record from Redis.
@@ -141,7 +142,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
             IdempotencyStorageError: If Redis operation fails
             IdempotencyError: If data is corrupted
         """
-        self._validate_inputs(operation, idempotency_key)
+        operation, idempotency_key = self._validate_inputs(operation, idempotency_key)
         key = self._make_key(operation, idempotency_key)
         try:
             data = await self._redis.get(key)
@@ -296,7 +297,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
         """
         start = time.perf_counter()
         try:
-            self._validate_inputs(operation, idempotency_key)
+            operation, idempotency_key = self._validate_inputs(operation, idempotency_key)
             key = self._make_key(operation, idempotency_key)
             try:
                 deleted = await self._redis.delete(key)
@@ -336,10 +337,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
             if not idempotency_keys:
                 return {}
 
-            for key in idempotency_keys:
-                self._validate_inputs(operation, key)
-
-            keys = [self._make_key(operation, key) for key in idempotency_keys]
+            keys = [self._make_key(*self._validate_inputs(operation, key)) for key in idempotency_keys]
             try:
                 # One MGET cannot span hash slots on a cluster; mget_nonatomic sends one per slot.
                 if isinstance(self._redis, RedisCluster):
@@ -363,7 +361,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
             hits = 0
             misses = 0
 
-            for key, value in zip(idempotency_keys, values, strict=True):
+            for key, storage_key, value in zip(idempotency_keys, keys, values, strict=True):
                 if value is None:
                     misses += 1
                     continue
@@ -374,7 +372,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
                     results[key] = record
                 else:
                     misses += 1
-                    expired_keys.append(self._make_key(operation, key))
+                    expired_keys.append(storage_key)
                     logger.warning(
                         "Found expired record during get_many (TTL mismatch).",
                         extra={"operation": operation, "key": key},
@@ -620,10 +618,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
             if not idempotency_keys:
                 return 0
 
-            for key in idempotency_keys:
-                self._validate_inputs(operation, key)
-
-            keys = [self._make_key(operation, key) for key in idempotency_keys]
+            keys = [self._make_key(*self._validate_inputs(operation, key)) for key in idempotency_keys]
             try:
                 deleted_count = await self._redis.delete(*keys)
             except Exception as e:

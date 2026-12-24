@@ -162,7 +162,7 @@ result = await coordinator.coordinate(
 | `IdempotencyIdentifiers` | Pydantic model | `operation` + `idempotency_key`, and the rules they obey |
 | `AsyncIdempotencyRepository` | runtime-checkable `Protocol` | storage contract |
 | `ResultAdapter` | `Protocol[T]` | `encode(value) -> Any`, `decode(data) -> T` |
-| `PydanticResultAdapter` | `(model_class)` | `model_dump(mode="json")` out, `model_validate` back |
+| `PydanticResultAdapter` | `(model_class)` | `model_dump(mode="json", round_trip=True)` out, `model_validate` by field name or alias back; on Pydantic older than 2.11 an aliased model needs `populate_by_name=True` |
 | `JsonResultAdapter` | `()` | passes the value through untouched |
 | `VoidResultAdapter` | `()` | stores JSON `null`, decodes back to `None` |
 | `IdempotencyMetricsProtocol` | runtime-checkable `Protocol` | metrics contract |

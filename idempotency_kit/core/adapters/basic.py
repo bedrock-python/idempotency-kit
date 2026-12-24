@@ -1,3 +1,4 @@
+import inspect
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
@@ -6,6 +7,13 @@ from idempotency_kit.core.exceptions import IdempotencyValidationError
 from idempotency_kit.core.protocols.adapter import ResultAdapter
 
 T = TypeVar("T", bound=BaseModel)
+
+# What is stored is keyed by field name, or by alias when the model says serialize_by_alias,
+# so decoding accepts both. Pydantic takes these flags since 2.11; on an older one the model's
+# own config decides, and an aliased model needs populate_by_name.
+_ACCEPT_NAMES_AND_ALIASES: dict[str, Any] = (
+    {"by_alias": True, "by_name": True} if "by_name" in inspect.signature(BaseModel.model_validate).parameters else {}
+)
 
 
 class PydanticResultAdapter(ResultAdapter[T]):
@@ -30,7 +38,8 @@ class PydanticResultAdapter(ResultAdapter[T]):
                 "for one that may."
             )
             raise IdempotencyValidationError(msg)
-        return model.model_dump(mode="json")
+        # round_trip leaves out computed fields, which a model with extra="forbid" refuses to read back.
+        return model.model_dump(mode="json", round_trip=True)
 
     def decode(self, data: Any) -> T:
         # Only a null payload is undecodable: an empty mapping or list is a model that
@@ -38,7 +47,7 @@ class PydanticResultAdapter(ResultAdapter[T]):
         if data is None:
             msg = "cannot decode a null idempotency payload"
             raise ValueError(msg)
-        return self.model_class.model_validate(data)
+        return self.model_class.model_validate(data, **_ACCEPT_NAMES_AND_ALIASES)
 
 
 class JsonResultAdapter(ResultAdapter[Any]):
