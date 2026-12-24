@@ -348,6 +348,9 @@ seconds and `"run"`.
    write, the release) is swallowed in both modes, because the effect may have happened. A record the store returned
    but nobody can read is not an outage in either mode (rule 7). Repository methods called
    directly always raise.
+   A connection pool with no free connection is a storage failure too, on a healthy Redis: a
+   burst larger than `max_connections` runs unprotected. Use a pool that waits
+   (`redis.asyncio.BlockingConnectionPool`) and size it for the burst.
 7. **A decode failure is a miss, every time.** If the adapter cannot decode a stored record,
    the coordinator logs and runs the action again. Changing the adapter or the DTO's shape
    while records are live re-executes the operation for every caller until those records
