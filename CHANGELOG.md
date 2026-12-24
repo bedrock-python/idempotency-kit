@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.5.1...idempotency-kit-v0.5.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** replace orjson with the patched fork meteorjson ([#84](https://github.com/bedrock-python/idempotency-kit/issues/84)) ([8580fc6](https://github.com/bedrock-python/idempotency-kit/commit/8580fc68baf7fe78ddf164bd5590a5a1162c83f5))
+
 ## [0.5.1](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.5.0...idempotency-kit-v0.5.1) (2026-12-24)
 
 
