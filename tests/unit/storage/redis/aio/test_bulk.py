@@ -384,3 +384,29 @@ async def test__get_many__cluster_client__reads_with_one_mget_per_slot() -> None
     assert results["key1"].result == {"n": 1}
     cluster.mget_nonatomic.assert_awaited_once_with(["idempotency:bulk:key1", "idempotency:bulk:key2"])
     cluster.mget.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test__redis_repository__identifiers_with_whitespace__find_and_delete_the_record_saved_under_them(
+    fake_redis: AsyncRedisClient,
+) -> None:
+    """A record strips its identifiers, so every method has to address it by the stripped ones."""
+    # Arrange
+    repo = RedisAsyncIdempotencyRepository(fake_redis)
+    service = IdempotencyDomainService()
+    await repo.save(service.create_record("op ", " key1", {"id": 1}))
+    await repo.save(service.create_record("op ", " key2", {"id": 2}))
+
+    # Act
+    single = await repo.get("op ", " key1")
+    many = await repo.get_many("op ", [" key1", " key2"])
+    deleted = await repo.delete("op ", " key1")
+    deleted_many = await repo.delete_many("op ", [" key2"])
+
+    # Assert
+    assert single is not None
+    assert single.result == {"id": 1}
+    assert {key: record.result for key, record in many.items()} == {" key1": {"id": 1}, " key2": {"id": 2}}
+    assert deleted is True
+    assert deleted_many == 1
+    assert await fake_redis.keys("*") == []
