@@ -10,7 +10,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from fakeredis import FakeAsyncRedis as AsyncRedisClient
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic.alias_generators import to_camel
 
 from idempotency_kit import (
     AsyncIdempotencyCoordinator,
@@ -33,6 +34,39 @@ class _Ack(BaseModel):
     """A model that dumps to an empty mapping -- an acknowledgement carrying no fields."""
 
 
+class _CamelLine(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    unit_price: int
+
+
+class _CamelOrder(BaseModel):
+    """The usual response DTO of a camelCase API: aliases, and no populate_by_name."""
+
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    order_id: int
+    order_lines: list[_CamelLine]
+
+
+class _StoredByAlias(BaseModel):
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    order_id: int = Field(alias="orderId")
+
+
+class _Total(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    net: int
+    tax: int
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def gross(self) -> int:
+        return self.net + self.tax
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("adapter", "value"),
@@ -44,6 +78,12 @@ class _Ack(BaseModel):
         (JsonResultAdapter(), "plain string"),
         (PydanticResultAdapter(_Order), _Order(id=1, status="paid")),
         (PydanticResultAdapter(_Ack), _Ack()),
+        (
+            PydanticResultAdapter(_CamelOrder),
+            _CamelOrder.model_validate({"orderId": 1, "orderLines": [{"unitPrice": 5}]}),
+        ),
+        (PydanticResultAdapter(_StoredByAlias), _StoredByAlias.model_validate({"orderId": 1})),
+        (PydanticResultAdapter(_Total), _Total(net=100, tax=20)),
     ],
     ids=[
         "void",
@@ -53,6 +93,9 @@ class _Ack(BaseModel):
         "json-string",
         "pydantic-model",
         "pydantic-empty-model",
+        "pydantic-aliased-model",
+        "pydantic-model-serialized-by-alias",
+        "pydantic-computed-field-with-extra-forbid",
     ],
 )
 async def test__coordinator__shipped_adapter_round_trip__executes_once_and_replays_the_stored_result(
