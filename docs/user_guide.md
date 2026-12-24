@@ -343,6 +343,23 @@ outage: in both modes the action runs and its result replaces the record. The op
 per coordinator, so a service with both kinds of operation builds two. Settings and the
 Dishka provider carry it as `on_storage_error`.
 
+### Size the connection pool for the burst
+
+A client that cannot get a connection counts as a store that failed, even when Redis is
+healthy. With `on_storage_error="run"` such a call runs its action unprotected, so a burst of
+duplicates larger than the pool can run the action many times. A call needs a connection to
+reserve the key, for each poll while it waits, and to save the result, but not while the action
+runs.
+
+- Set `max_connections` above the number of calls you expect to reach the store at once.
+- Use a pool that waits for a free connection rather than one that raises at once:
+  `redis.asyncio.BlockingConnectionPool`, or redis-client-kit, whose single-node clients wait
+  `pool.acquire_timeout` seconds since 0.5.
+- For an effect that must not repeat, set `on_storage_error="raise"`: an exhausted pool is then
+  a 503 and not a second charge.
+
+An exhausted pool shows up as `storage_reserve_error` in the metrics while Redis itself looks fine.
+
 ### Graceful Degradation (IdempotencyStorageError)
 
 If Redis is down, you might want to proceed with the operation anyway.
