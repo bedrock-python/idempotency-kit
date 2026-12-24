@@ -1,8 +1,9 @@
 import asyncio
+import functools
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
@@ -11,6 +12,7 @@ from typing import Any, Generic, Literal, TypeVar
 from pydantic import ValidationError
 
 from idempotency_kit.core.constants import (
+    CANCELLED_SAVE_TIMEOUT_SECONDS,
     DEFAULT_IN_FLIGHT_LEASE_SECONDS,
     DEFAULT_IN_FLIGHT_MODE,
     DEFAULT_ON_STORAGE_ERROR,
@@ -35,6 +37,7 @@ from idempotency_kit.core.protocols.metrics import IdempotencyMetricsProtocol, N
 from idempotency_kit.core.services.domain import IdempotencyDomainService
 
 T = TypeVar("T")
+R = TypeVar("R")
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +66,23 @@ class _Lookup(Enum):
     IN_FLIGHT = auto()
     # A record this adapter cannot decode, or a read that failed: run the action.
     UNUSABLE = auto()
+
+
+class _Renewal:
+    """The task that keeps our reservation from expiring while the action runs."""
+
+    def __init__(self, renew: Callable[[asyncio.Event], Coroutine[Any, Any, None]]) -> None:
+        self._stop = asyncio.Event()
+        self.task = asyncio.create_task(renew(self._stop))
+
+    async def stop(self) -> None:
+        """Tell the renewal to stop and wait for it.
+
+        It is not cancelled: a renewal write cancelled in flight could still land after the
+        result or the release that follows, and put a pending record back over it.
+        """
+        self._stop.set()
+        await asyncio.wait({self.task})
 
 
 class AsyncIdempotencyCoordinator:
@@ -157,6 +177,10 @@ class AsyncIdempotencyCoordinator:
         the same key is still running its action and ``in_flight`` is ``"raise"``, or
         ``"wait"`` and a whole lease has passed; and ``IdempotencyKeyReuseError``, when the
         record under the key was made for a different request.
+
+        A cancellation that arrives while the action runs releases the key. One that arrives
+        after the action has returned is held back until the result is saved, for at most
+        ``CANCELLED_SAVE_TIMEOUT_SECONDS``, so that the retry replays the result.
         """
         if not self._enabled or idempotency_key is None:
             return await action(*args, **kwargs)
@@ -178,24 +202,32 @@ class AsyncIdempotencyCoordinator:
         if isinstance(claim, _Hit):
             return claim.value
 
+        renewal = None if claim is None else _Renewal(functools.partial(self._renew, claim))
         try:
-            async with self._renewing(claim):
-                result = await action(*args, **kwargs)
+            result = await action(*args, **kwargs)
         except BaseException:
             # Failures are not cached, so the reservation goes too and the retry runs
             # again. Cancellation counts: nothing says the action completed.
-            if claim is not None:
-                await self._try_release(operation, idempotency_key)
+            if renewal is not None:
+                try:
+                    await renewal.stop()
+                finally:
+                    await self._try_release(operation, idempotency_key)
             raise
 
-        ttl_minutes = self._resolve_ttl_minutes(operation, ttl_seconds)
-        completed = await self._try_complete(
-            operation, idempotency_key, result, adapter, ttl_minutes, idempotency_fingerprint
-        )
-        if claim is not None and not completed:
-            # Our reservation with no result behind it would make every retry within the
-            # lease wait for, or be refused over, a record that is never coming.
-            await self._try_release(operation, idempotency_key)
+        async def store_result() -> None:
+            if renewal is not None:
+                await renewal.stop()
+            ttl_minutes = self._resolve_ttl_minutes(operation, ttl_seconds)
+            completed = await self._try_complete(
+                operation, idempotency_key, result, adapter, ttl_minutes, idempotency_fingerprint
+            )
+            if renewal is not None and not completed:
+                # Our reservation with no result behind it would make every retry within the
+                # lease wait for, or be refused over, a record that is never coming.
+                await self._try_release(operation, idempotency_key)
+
+        await self._finish_despite_cancellation(operation, idempotency_key, store_result, renewal)
         return result
 
     async def _coordinate_unreserved(
@@ -220,7 +252,59 @@ class AsyncIdempotencyCoordinator:
 
         # 3. Cache the result
         ttl_minutes = self._resolve_ttl_minutes(operation, ttl_seconds)
-        return await self._try_save_result(operation, idempotency_key, result, adapter, ttl_minutes, fingerprint)
+        return await self._finish_despite_cancellation(
+            operation,
+            idempotency_key,
+            lambda: self._try_save_result(operation, idempotency_key, result, adapter, ttl_minutes, fingerprint),
+        )
+
+    async def _finish_despite_cancellation(
+        self,
+        operation: str,
+        idempotency_key: str,
+        store: Callable[[], Coroutine[Any, Any, R]],
+        renewal: _Renewal | None = None,
+    ) -> R:
+        """Run ``store`` to its end, then let through a cancellation that arrived meanwhile.
+
+        The action has completed, so a result lost here means that the retry runs it again.
+        ``store`` runs in a task of its own, which a cancellation of the caller does not
+        reach. A shutdown cancels that task as well; it is then started again, which is safe
+        because writing the same record twice is. From the first cancellation on, all of it
+        has ``CANCELLED_SAVE_TIMEOUT_SECONDS``; after that the result is given up.
+        """
+        cancellation: asyncio.CancelledError | None = None
+        task = asyncio.create_task(store())
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as e:
+            cancellation = e
+        if cancellation is None and not task.cancelled():
+            return task.result()
+
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + CANCELLED_SAVE_TIMEOUT_SECONDS
+        while (not task.done() or task.cancelled()) and (remaining := deadline - clock()) > 0:
+            if task.cancelled():
+                task = asyncio.create_task(store())
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({task}, timeout=remaining)
+
+        if task.done() and not task.cancelled():
+            task.exception()  # retrieved, so that asyncio does not report it: the cancellation wins
+        else:
+            self._metrics.record_error(operation, "storage_save_error")
+            logger.error(
+                "Idempotency result not saved in time after a cancellation; a retry runs the action again",
+                extra={"operation": operation, "idempotency_key": idempotency_key},
+            )
+            unfinished = {task} if renewal is None else {task, renewal.task}
+            for leftover in unfinished:
+                leftover.cancel()
+            while not all(leftover.done() for leftover in unfinished):
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait(unfinished)
+        raise cancellation or asyncio.CancelledError()
 
     async def _claim(
         self,
@@ -328,25 +412,6 @@ class AsyncIdempotencyCoordinator:
             return pending
         finally:
             self._metrics.record_latency(operation, "reserve", time.perf_counter() - start_time)
-
-    @asynccontextmanager
-    async def _renewing(self, reservation: IdempotencyRecord | None) -> AsyncIterator[None]:
-        """Keep our reservation from expiring while the body runs; nothing to do without one.
-
-        On the way out, by any exit, the renewal is told to stop and waited for, not
-        cancelled: a renewal write cancelled in flight could still land after the result or
-        the release that follows, and put a pending record back over it.
-        """
-        if reservation is None:
-            yield
-            return
-        stop = asyncio.Event()
-        renewal = asyncio.create_task(self._renew(reservation, stop))
-        try:
-            yield
-        finally:
-            stop.set()
-            await asyncio.wait({renewal})
 
     async def _renew(self, reservation: IdempotencyRecord, stop: asyncio.Event) -> None:
         """Push the reservation's expiry a lease ahead every third of a lease, until told to stop."""

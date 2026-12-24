@@ -143,6 +143,13 @@ neither is the reservation of a failed action. The same happens when the result 
 stored (an out-of-range TTL, a result the adapter cannot encode): the caller still gets the
 result, and the key is freed rather than holding retries for a record that never comes.
 
+**Cancellation after the action.** Once the action has returned, its result is saved even if the
+call is cancelled meanwhile, by a timeout, a client that went away or a shutdown. The
+cancellation goes through after the write, so the retry replays the result instead of running
+the action again. The write gets at most 5 seconds from the cancellation
+(`CANCELLED_SAVE_TIMEOUT_SECONDS`). If the store has not answered by then, the result is given
+up, counted as `storage_save_error`, and a retry runs the action again after the lease.
+
 **Storage trouble.** A reservation that cannot be written is logged and counted as
 `storage_reserve_error`, and the action runs unreserved — the same trade of exactly-once for
 availability the coordinator makes everywhere else, unless `on_storage_error="raise"` says
@@ -470,6 +477,7 @@ from settings and you get the same numbers.
 | `DEFAULT_IN_FLIGHT_MODE` | `"wait"` | what a second caller gets while the first is in flight |
 | `DEFAULT_IN_FLIGHT_LEASE_SECONDS` | 30 | how long a reservation outlives its owner, and the longest a caller waits |
 | `IN_FLIGHT_POLL_INTERVAL_SECONDS` | 0.05 | how often a waiting caller re-reads the key |
+| `CANCELLED_SAVE_TIMEOUT_SECONDS` | 5.0 | how long a cancelled call goes on saving the result of a finished action |
 | `DEFAULT_ON_STORAGE_ERROR` | `"run"` | what a call gets when the store fails before the action |
 
 `MAX_KEY_LENGTH`, `MAX_OPERATION_LENGTH` and the `InFlightMode` type live beside them.

@@ -40,6 +40,11 @@ DEFAULT_IN_FLIGHT_LEASE_SECONDS: int = 30
 # How often a waiting caller re-reads the key.
 IN_FLIGHT_POLL_INTERVAL_SECONDS: float = 0.05
 
+# How long a cancelled call goes on saving the result of an action that has finished. As
+# long as redis-py's default socket timeout, so one slow write still fits, and short enough
+# for a graceful shutdown.
+CANCELLED_SAVE_TIMEOUT_SECONDS: float = 5.0
+
 # Storage failures
 # What the coordinator does when the store fails before the action runs, on the
 # reservation or the read: run the action unprotected, or raise IdempotencyStorageError.
