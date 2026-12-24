@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from fakeredis import FakeAsyncRedis as AsyncRedisClient
 

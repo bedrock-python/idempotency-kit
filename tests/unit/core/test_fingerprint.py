@@ -16,7 +16,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 import pytest
 from fakeredis import FakeAsyncRedis as AsyncRedisClient
 from pydantic import BaseModel, RootModel

@@ -36,7 +36,9 @@ prometheus = [
 ]
 redis = [
     "redis>=4.5.0",
-    "orjson>=3.8.0,<4.0.0",
+    # Drop-in fork of orjson by Trail of Bits. orjson has no fix for GHSA-x24x-6cph-g679
+    # and three more advisories. The fork is supported until 2027-05-31.
+    "meteorjson>=3.13.0,<4.0.0",
 ]
 dishka = [
     "dishka>=1.0.0",
@@ -50,7 +52,7 @@ test = [
     "testcontainers>=4.14.1",
     "fakeredis>=2.28.2",
     "redis>=5.0.0",
-    "orjson>=3.11.7,<4.0.0",
+    "meteorjson>=3.13.0,<4.0.0",
     "dishka>=1.0.0",
     "prometheus-client>=0.15.0",
     "redis-client-kit[providers,settings]>=0.2.0",
