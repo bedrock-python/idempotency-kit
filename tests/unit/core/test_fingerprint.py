@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -18,7 +19,7 @@ from uuid import UUID
 import orjson
 import pytest
 from fakeredis import FakeAsyncRedis as AsyncRedisClient
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 
 from idempotency_kit import (
     AsyncIdempotencyCoordinator,
@@ -392,6 +393,25 @@ def test__fingerprint_of__sets_in_two_processes__agree() -> None:
     # Assert
     assert len(first) == 4
     assert first == second
+
+
+@dataclass
+class _Grant:
+    scopes: frozenset[str]
+
+
+@pytest.mark.parametrize(
+    ("value", "same_as"),
+    [
+        (set("hgfedcba"), list("abcdefgh")),
+        (RootModel[set[str]](set("hgfedcba")), list("abcdefgh")),
+        (_Grant(scopes=frozenset("hgfedcba")), {"scopes": list("abcdefgh")}),
+        ({UUID(int=1): set("hgfedcba")}, {str(UUID(int=1)): list("abcdefgh")}),
+    ],
+    ids=["set", "root model", "dataclass", "mapping with a uuid key"],
+)
+def test__fingerprint_of__set__hashes_as_its_sorted_members(value: Any, same_as: Any) -> None:
+    assert fingerprint_of(value=value) == fingerprint_of(value=same_as)
 
 
 def test__fingerprint_of__different_sets__differ() -> None:
