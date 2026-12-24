@@ -387,7 +387,8 @@ seconds and `"run"`.
     `JsonValue` and `JsonResultAdapter` passes the value through untouched, so a `datetime`,
     a `Decimal` or a `set` fails record validation, is logged as
     `record_validation_error`, and the operation goes uncached without raising.
-15. **The Redis backend needs `redis` and `orjson` together** — that is the `redis` extra.
+15. **The Redis backend needs `redis` and `meteorjson` together** — that is the `redis` extra.
+    `meteorjson` is a patched drop-in fork of `orjson`; without it an installed `orjson` is used.
     The constructor raises `ImportError` when either is missing.
 16. **`save_many` is one operation's batch and is not atomic.** Every record must carry the
     same `operation` as `records[0]`, the pipeline is non-transactional for cluster

@@ -10,11 +10,18 @@ from typing import Any
 from pydantic import ValidationError
 
 try:
-    import orjson
+    # The patched fork that the ``redis`` extra installs.
+    import meteorjson as orjson
 
     _HAS_ORJSON = True
 except ImportError:
-    _HAS_ORJSON = False
+    # An orjson installed without the extra keeps working.
+    try:
+        import orjson  # type: ignore[no-redef]
+
+        _HAS_ORJSON = True
+    except ImportError:
+        _HAS_ORJSON = False
 
 try:
     from redis.asyncio import Redis, RedisCluster
@@ -68,7 +75,7 @@ class RedisAsyncIdempotencyRepository(AsyncIdempotencyRepository):
         """
         if not _HAS_REDIS or not _HAS_ORJSON:
             raise ImportError(
-                "RedisAsyncIdempotencyRepository requires redis and orjson. "
+                "RedisAsyncIdempotencyRepository requires redis and meteorjson. "
                 "Install them with: pip install idempotency-kit[redis]"
             )
         self._redis = redis

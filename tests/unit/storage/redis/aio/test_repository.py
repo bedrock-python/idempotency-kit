@@ -1,11 +1,14 @@
 """Unit tests for Redis repository."""
 
+import importlib.util
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import metadata
+from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from fakeredis import FakeAsyncRedis as AsyncRedisClient
 
@@ -305,6 +308,34 @@ async def test_repository_import_error_names_the_declared_extra() -> None:
     assert "redis-client-kit" not in message
 
 
+def _fresh_module(monkeypatch: pytest.MonkeyPatch, **modules: ModuleType | None) -> ModuleType:
+    """Run the module's imports again with ``modules`` in place; ``None`` makes an import fail."""
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    spec = importlib.util.find_spec("idempotency_kit.infra.storage.redis.aio.repository")
+    assert spec is not None and spec.loader is not None
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    return fresh
+
+
+def test_repository_module_uses_orjson_when_only_orjson_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An orjson installed by hand, without the extra, keeps the repository working."""
+    plain_orjson = ModuleType("orjson")
+
+    module = _fresh_module(monkeypatch, meteorjson=None, orjson=plain_orjson)
+
+    assert module._HAS_ORJSON is True
+    assert module.orjson is plain_orjson
+
+
+def test_repository_module_without_meteorjson_and_orjson_refuses_to_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _fresh_module(monkeypatch, meteorjson=None, orjson=None)
+
+    with pytest.raises(ImportError, match="requires redis and meteorjson"):
+        module.RedisAsyncIdempotencyRepository(MagicMock())
+
+
 @pytest.mark.asyncio
 async def test_storage_error_original_error_all_methods(fake_redis: AsyncRedisClient) -> None:
     """Test that IdempotencyStorageError contains the original exception for all methods."""
@@ -354,7 +385,7 @@ async def test_redis_save_serialization_error(fake_redis: AsyncRedisClient) -> N
     record = service.create_record("test", "key", {"foo": "bar"})
 
     with (
-        patch("orjson.dumps", side_effect=Exception("orjson error")),
+        patch("meteorjson.dumps", side_effect=Exception("orjson error")),
         pytest.raises(IdempotencyError, match="Serialization failed"),
     ):
         await repo.save(record)
@@ -400,7 +431,7 @@ async def test_redis_save_many_serialization_error(fake_redis: AsyncRedisClient)
     valid_data = orjson.dumps(record1.model_dump(mode="json"))
 
     with (
-        patch("orjson.dumps", side_effect=[valid_data, Exception("orjson error")]),
+        patch("meteorjson.dumps", side_effect=[valid_data, Exception("orjson error")]),
         pytest.raises(IdempotencyError, match="Bulk save completed with issues"),
     ):
         await repo.save_many([record1, record2])
@@ -457,7 +488,7 @@ async def test_metrics_comprehensive(fake_redis: AsyncRedisClient) -> None:
 
     # record_error on serialization failure
     with (
-        patch("orjson.dumps", side_effect=Exception("err")),
+        patch("meteorjson.dumps", side_effect=Exception("err")),
         pytest.raises(IdempotencyError),
     ):
         await repo.save(service.create_record("op", "err", {}))

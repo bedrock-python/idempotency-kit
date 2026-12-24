@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from fakeredis import FakeAsyncRedis as AsyncRedisClient
 from redis.asyncio import RedisCluster
@@ -141,7 +141,7 @@ async def test_save_many_collision_and_errors(fake_redis: AsyncRedisClient) -> N
 
     # Force serialization error for record2
     with (
-        patch("orjson.dumps", side_effect=[b"data1", Exception("Serialize error")]),
+        patch("meteorjson.dumps", side_effect=[b"data1", Exception("Serialize error")]),
         pytest.raises(IdempotencyKeyCollisionError),
     ):
         await repo.save_many([record1, record2])
@@ -285,7 +285,7 @@ async def test_save_many_serialization_error_rollback(fake_redis: AsyncRedisClie
 
     # Force serialization error for record2 only
     with (
-        patch("orjson.dumps", side_effect=[b"data1", Exception("Serialize error")]),
+        patch("meteorjson.dumps", side_effect=[b"data1", Exception("Serialize error")]),
         pytest.raises(IdempotencyError, match="Bulk save completed with issues"),
     ):
         await repo.save_many([record1, record2], rollback_on_error=True)
