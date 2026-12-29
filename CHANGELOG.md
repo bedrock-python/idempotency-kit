@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.5.2...idempotency-kit-v0.6.0) (2026-12-29)
+
+
+### Features
+
+* support Python 3.15 ([#87](https://github.com/bedrock-python/idempotency-kit/issues/87)) ([70314c3](https://github.com/bedrock-python/idempotency-kit/commit/70314c38a204c971ce079270f84379d1094172b9))
+
 ## [0.5.2](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.5.1...idempotency-kit-v0.5.2) (2026-12-24)
 
 
