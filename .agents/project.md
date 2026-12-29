@@ -14,7 +14,7 @@
 | Install dependencies | `uv sync --group dev` (`make install`). No extras are needed: the `test` group inside `dev` brings redis, meteorjson, dishka, prometheus-client, fakeredis and testcontainers. Hooks: `uv run pre-commit install --hook-type pre-commit --hook-type commit-msg`. |
 | Format | `make fmt`: `uv run ruff format .`, then `uv run ruff check --fix .` |
 | Lint and type-check | `make check`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy idempotency_kit`. CI's lint job runs the same three. |
-| Test | `make test-unit` (`uv run pytest -m unit`, no Docker). `make test-integration` (`uv run pytest -m integration`) needs Docker: it starts `redis:7-alpine` through testcontainers. CI runs `uv run pytest -m unit --cov=idempotency_kit --cov-report=xml` on Python 3.11, 3.12, 3.13 and 3.14, and `uv run pytest -m integration --cov=idempotency_kit --cov-report=xml --cov-fail-under=50` once. |
+| Test | `make test-unit` (`uv run pytest -m unit`, no Docker). `make test-integration` (`uv run pytest -m integration`) needs Docker: it starts `redis:7-alpine` through testcontainers. CI runs `uv run pytest -m unit --cov=idempotency_kit --cov-report=xml` on Python 3.11, 3.12, 3.13, 3.14 and 3.15, and `uv run pytest -m integration --cov=idempotency_kit --cov-report=xml --cov-fail-under=50` once. |
 | Run locally | A library: nothing to run. The docs: `make docs-serve`. |
 | Stop the local run | Ctrl+C in the terminal of `make docs-serve`. |
 
