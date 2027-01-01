@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.6.0...idempotency-kit-v0.7.0) (2027-01-01)
+
+
+### Features
+
+* keep the idempotency record in the caller's PostgreSQL transaction ([#89](https://github.com/bedrock-python/idempotency-kit/issues/89)) ([7b07873](https://github.com/bedrock-python/idempotency-kit/commit/7b078736dca7b9adf3de1b6fe975ecf07c44ba41))
+
 ## [0.6.0](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.5.2...idempotency-kit-v0.6.0) (2026-12-29)
 
 
