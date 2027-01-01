@@ -254,13 +254,16 @@ async with sessions.begin() as session:                  # AsyncSession, or an A
 | `.delete_expired` | `(connection, *, limit=10_000) -> int`; run it periodically, PostgreSQL expires nothing |
 
 It commits nothing: the caller does. The action must write through the same session, and runs in a
-savepoint, so an exception undoes its writes and the record together. A second caller waits on an
-advisory lock until the first transaction ends; bound that with `SET LOCAL lock_timeout`. Nothing is
-swallowed: database errors are SQLAlchemy's, and an undecodable record raises `IdempotencyError`
-instead of running the action again. So rules 2, 6, 7, 11, 13 and 14 below, where they say that
-trouble is logged and the action runs or stays uncached, are about `AsyncIdempotencyCoordinator`
-only. Do not write a repository on your session for that coordinator: it renews the reservation
-from a task beside the action, and a session cannot be used from two tasks at once.
+savepoint, so an exception undoes its writes and the record together. An action that commits that
+session gets `IdempotencyError` and keeps nothing; wrap a service that commits by itself in
+`AsyncSession(await session.connection(), join_transaction_mode="create_savepoint")`. A second
+caller waits on an advisory lock until the first transaction ends; bound that with
+`SET LOCAL lock_timeout`. Nothing is swallowed: database errors are SQLAlchemy's, and an undecodable record
+raises `IdempotencyError` instead of running the action again. So rules 2, 6, 7, 11, 13 and 14
+below, where they say that trouble is logged and the action runs or stays uncached, are about
+`AsyncIdempotencyCoordinator` only. Do not write a repository on your session for that coordinator:
+it renews the reservation from a task beside the action, and a session cannot be used from two
+tasks at once.
 
 ### Metrics
 

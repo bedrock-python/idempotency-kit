@@ -10,8 +10,8 @@ import pytest
 import pytest_asyncio
 from pydantic import BaseModel
 from sqlalchemy import Column, Integer, MetaData, Table, Text, func, insert, select, text, update
-from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.exc import DBAPIError, IntegrityError, InvalidRequestError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from idempotency_kit import (
@@ -138,6 +138,84 @@ async def test__postgres_coordinator__action_fails_and_caller_commits__undoes_it
     async with engine.connect() as connection:
         assert (await connection.scalars(select(orders.c.item))).all() == ["before"]
     assert await count(engine, records) == 0
+
+
+async def test__postgres_coordinator__action_commits_session__raises_and_keeps_nothing(
+    engine: AsyncEngine, coordinator: PostgresTransactionalCoordinator
+) -> None:
+    # Arrange
+    async def commits(session: AsyncSession) -> int:
+        await session.execute(insert(orders).values(item="book"))
+        await session.commit()
+        return 1
+
+    # Act
+    async with AsyncSession(engine) as session, session.begin():
+        await session.execute(insert(orders).values(item="before"))
+        with pytest.raises(IdempotencyError, match="tried to commit"):
+            await coordinator.coordinate(session, "op", "k", None, JSON, commits, session)
+
+    # Assert
+    async with engine.connect() as connection:
+        assert (await connection.scalars(select(orders.c.item))).all() == ["before"]
+    assert await count(engine, records) == 0
+
+
+async def test__postgres_coordinator__action_commits_connection__raises_and_keeps_nothing(
+    engine: AsyncEngine, coordinator: PostgresTransactionalCoordinator
+) -> None:
+    # Arrange
+    async def commits(connection: AsyncConnection) -> int:
+        await connection.execute(insert(orders).values(item="book"))
+        await connection.commit()
+        return 1
+
+    # Act
+    async with engine.connect() as connection:
+        with pytest.raises(IdempotencyError, match="tried to commit"):
+            await coordinator.coordinate(connection, "op", "k", None, JSON, commits, connection)
+        with pytest.raises(InvalidRequestError):
+            await connection.execute(insert(orders).values(item="after"))
+
+    # Assert
+    assert (await count(engine, orders), await count(engine, records)) == (0, 0)
+
+
+async def test__postgres_coordinator__action_uses_its_own_savepoint__is_allowed(
+    engine: AsyncEngine, coordinator: PostgresTransactionalCoordinator
+) -> None:
+    # Arrange
+    async def with_savepoint(session: AsyncSession) -> int:
+        async with session.begin_nested():
+            await session.execute(insert(orders).values(item="book"))
+        return 1
+
+    # Act
+    async with AsyncSession(engine) as session, session.begin():
+        await coordinator.coordinate(session, "op", "k", None, JSON, with_savepoint, session)
+
+    # Assert
+    assert (await count(engine, orders), await count(engine, records)) == (1, 1)
+
+
+@pytest.mark.parametrize(("caller_commits", "rows"), [(True, 1), (False, 0)], ids=["commit", "rollback"])
+async def test__postgres_coordinator__committing_action_in_a_joined_session__follows_the_caller(
+    engine: AsyncEngine, coordinator: PostgresTransactionalCoordinator, caller_commits: bool, rows: int
+) -> None:
+    # Arrange
+    async def commits(outer: AsyncSession) -> int:
+        async with AsyncSession(await outer.connection(), join_transaction_mode="create_savepoint") as session:
+            await session.execute(insert(orders).values(item="book"))
+            await session.commit()
+        return 1
+
+    # Act
+    async with AsyncSession(engine) as session:
+        await coordinator.coordinate(session, "op", "k", None, JSON, commits, session)
+        await (session.commit() if caller_commits else session.rollback())
+
+    # Assert
+    assert (await count(engine, orders), await count(engine, records)) == (rows, rows)
 
 
 async def test__postgres_coordinator__constraint_violation_in_action__transaction_stays_usable(

@@ -3,14 +3,16 @@
 import hashlib
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal, NamedTuple, TypeVar
 
 from pydantic import ValidationError
-from sqlalchemy import BigInteger, Table, delete, func, literal, select, tuple_
+from sqlalchemy import BigInteger, Connection, Table, delete, event, func, literal, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, AsyncSessionTransaction, AsyncTransaction
+from sqlalchemy.orm import Session
 
 from .....core.exceptions import (
     IdempotencyError,
@@ -91,6 +93,10 @@ class PostgresTransactionalCoordinator:
         It runs inside a savepoint: when it raises, its writes are undone with the reservation
         and the exception comes through, so a caller that handles it may still commit.
 
+        The action must not commit. A commit would make its writes permanent before the record
+        exists, so it is refused with ``IdempotencyError`` and the action's writes are undone; on an
+        ``AsyncConnection`` that takes the whole transaction back.
+
         A ``None`` key means no idempotency: the action is simply run.
 
         Nothing degrades to an unprotected run. A database error, a result the adapter cannot
@@ -103,7 +109,7 @@ class PostgresTransactionalCoordinator:
             IdempotencyInProgressError: If another transaction holds the key and ``in_flight`` is ``"raise"``
             IdempotencyKeyReuseError: If the record was made for a request with a different fingerprint
             IdempotencyKeyCollisionError: If something wrote the record without going through the coordinator
-            IdempotencyError: If the adapter cannot decode the stored result
+            IdempotencyError: If the action commits, or the adapter cannot decode the stored result
         """
         if idempotency_key is None:
             return await action(*args, **kwargs)
@@ -118,14 +124,15 @@ class PostgresTransactionalCoordinator:
         if stored is not None:
             return self._replay(stored, operation, idempotency_key, adapter, idempotency_fingerprint)
 
-        async with connection.begin_nested():
+        async with connection.begin_nested() as savepoint:
             await self._lock(connection, operation, idempotency_key)
             # Again: the holder may have committed between the first read and the lock.
             stored = await self._find(connection, operation, idempotency_key)
             if stored is not None:
                 return self._replay(stored, operation, idempotency_key, adapter, idempotency_fingerprint)
             self._metrics.record_miss(operation)
-            result = await action(*args, **kwargs)
+            with self._refuse_commit(savepoint, operation):
+                result = await action(*args, **kwargs)
             record = self._svc.create_record(
                 operation=operation,
                 idempotency_key=idempotency_key,
@@ -193,6 +200,37 @@ class PostgresTransactionalCoordinator:
             await connection.execute(select(func.pg_advisory_xact_lock(lock_id)))
         finally:
             self._metrics.record_latency(operation, "reserve", time.perf_counter() - start)
+
+    @staticmethod
+    @contextmanager
+    def _refuse_commit(savepoint: AsyncSessionTransaction | AsyncTransaction, operation: str) -> Iterator[None]:
+        """Raise on a commit of the caller's transaction, before it reaches the database."""
+        error = IdempotencyError(
+            f"The action of {operation} tried to commit the transaction it was given. "
+            "Only the caller commits, once the record is in it."
+        )
+
+        def on_session_commit(session: Session) -> None:
+            # Also fired for the release of a savepoint the action opened itself, which is fine.
+            if session.get_nested_transaction() is savepoint.sync_transaction:
+                raise error
+
+        def on_connection_commit(connection: Connection) -> None:
+            # A commit that raises leaves SQLAlchemy's transaction inactive, and an inactive one goes back
+            # to the pool without a rollback, with the action's writes still pending on it.
+            connection.dialect.do_rollback(connection.connection)
+            raise error
+
+        listener: tuple[Any, str, Callable[..., None]]
+        if isinstance(savepoint, AsyncSessionTransaction):
+            listener = (savepoint.session.sync_session, "before_commit", on_session_commit)
+        else:
+            listener = (savepoint.connection.sync_connection, "commit", on_connection_commit)
+        event.listen(*listener)
+        try:
+            yield
+        finally:
+            event.remove(*listener)
 
     def _lock_id(self, operation: str, idempotency_key: str) -> int:
         # Neither identifier can hold a colon, so the joined name is unambiguous.
