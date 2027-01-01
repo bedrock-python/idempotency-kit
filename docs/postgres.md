@@ -55,7 +55,7 @@ async def handle(sessions: async_sessionmaker[AsyncSession], dto: CreateOrderDTO
 
 The transaction is yours. Nothing is stored until it commits, and if you roll it back the next call
 runs the action again. The action has to write through the session you passed: what it writes
-through another one is not covered.
+through another one is not covered. It must not commit either; see [below](#when-the-action-commits).
 
 ## What a caller gets
 
@@ -66,6 +66,7 @@ through another one is not covered.
 | another transaction holds the key, `in_flight="wait"` (default) | waits for it to end, then the stored result if it committed, or a run of its own if it did not |
 | another transaction holds the key, `in_flight="raise"` | `IdempotencyInProgressError` at once |
 | the record has a different fingerprint | `IdempotencyKeyReuseError` |
+| the action commits the transaction | `IdempotencyError`, and its writes are undone |
 | the action raises | its writes are undone and the exception comes through |
 | the key is `None` | the action runs, and nothing is recorded |
 
@@ -78,6 +79,27 @@ which PostgreSQL releases when the transaction ends, also when the process dies.
 Nothing degrades to an unprotected run either. Database errors come through as SQLAlchemy raises
 them, and a stored result that the adapter can no longer decode raises `IdempotencyError`: running
 the action again would repeat an effect that is already committed.
+
+## When the action commits
+
+A service function often ends with `await session.commit()`. Under the coordinator that would make
+its rows permanent before the record exists, and the next call would make them again. So the commit
+is refused: you get `IdempotencyError`, and nothing of the action is kept. On an `AsyncConnection`
+the rest of your transaction is rolled back too, and has to be started again.
+
+Move the commit out to the caller if the function is yours to change. If it is not, give it a session
+of its own that joins the transaction, and its commit only releases a savepoint:
+
+```python
+async def action() -> OrderDTO:
+    async with AsyncSession(
+        await session.connection(), join_transaction_mode="create_savepoint", expire_on_commit=False
+    ) as inner:
+        return await create_order_and_commit(inner, dto)
+```
+
+Your own commit, after `coordinate` returns, is still the one that counts. `after_commit` hooks on the
+inner session run before it, so nothing that talks to the outside world belongs in them.
 
 ## Things to set up
 
