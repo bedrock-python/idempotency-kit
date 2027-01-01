@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.7.0...idempotency-kit-v0.7.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* refuse a commit inside the action of the PostgreSQL coordinator ([#91](https://github.com/bedrock-python/idempotency-kit/issues/91)) ([60e180b](https://github.com/bedrock-python/idempotency-kit/commit/60e180b5031cbf125032b513be9bc317b97d1558))
+
 ## [0.7.0](https://github.com/bedrock-python/idempotency-kit/compare/idempotency-kit-v0.6.0...idempotency-kit-v0.7.0) (2027-01-01)
 
 
