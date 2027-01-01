@@ -8,8 +8,8 @@
 | | |
 |---|---|
 | Package | `idempotency-kit` on PyPI, import root `idempotency_kit` |
-| Requires | Python 3.11+, Pydantic 2; Redis 6+ for the shipped backend |
-| Install | `pip install idempotency-kit` · extras: `redis`, `prometheus`, `dishka` |
+| Requires | Python 3.11+, Pydantic 2; Redis 6+, or PostgreSQL with SQLAlchemy 2, for the shipped backends |
+| Install | `pip install idempotency-kit` · extras: `redis`, `postgres`, `prometheus`, `dishka` |
 | Async | `idempotency_kit` — `async_idempotent`, `AsyncIdempotencyCoordinator` |
 | Sync | none; the library is asyncio only |
 | Source | <https://github.com/bedrock-python/idempotency-kit> |
@@ -36,12 +36,13 @@ result on a repeat call, hold the key while the first caller's action runs — a
 that arrives with the same key in that window waits for the first one's result, or is
 refused, instead of running the action too — and, given a fingerprint of the request, refuse
 a key that comes back for a different request instead of replaying the first one's result.
-It ships a Redis repository, a metrics protocol with a Prometheus implementation, a decorator
+It ships a Redis repository, a coordinator that keeps the record in the caller's own
+PostgreSQL transaction, a metrics protocol with a Prometheus implementation, a decorator
 that hides the whole flow, and Dishka providers that wire the pieces together.
 
 **It does not** derive the key — the caller supplies it, and the request body is not part of
 it unless you name the parameters that fingerprint the request; it does not roll anything
-back; it does not cache failures; it does not retry; it has no sync API; and it stores
+back, except what the action wrote under `PostgresTransactionalCoordinator`; it does not cache failures; it does not retry; it has no sync API; and it stores
 nothing but JSON. The reservation is a lease, not a lock: the owner renews it while the
 action runs, but an owner that cannot renew it for a whole lease (a blocked event loop, a
 store that is down) loses it and the action can run twice, and when storage is down the
@@ -174,6 +175,7 @@ result = await coordinator.coordinate(
 | Name | Import from |
 |---|---|
 | `RedisAsyncIdempotencyRepository` | `idempotency_kit.infra.storage.redis.aio` |
+| `PostgresTransactionalCoordinator`, `idempotency_table` | `idempotency_kit.infra.storage.postgres.aio` |
 | `PrometheusIdempotencyMetrics`, `get_idempotency_metrics` | `idempotency_kit.infra.metrics.prometheus` |
 | `BaseIdempotencySettings` | `idempotency_kit.settings` |
 | `IdempotencyProvider`, `AsyncIdempotencyCoordinatorProvider`, `AsyncRedisIdempotencyProvider`, `IdempotencySettingsProtocol` | `idempotency_kit.dishka` |
@@ -224,6 +226,41 @@ and a non-transactional pipeline for `save_many`, so all of it works on Redis Cl
 deletes any record it reads back expired and reports that as a miss. A repository of your own
 needs `replace` too: the coordinator raises `TypeError` at construction without it, unless
 `in_flight="run"`.
+
+### In the caller's PostgreSQL transaction
+
+For an effect that is a write to PostgreSQL, the record can live in the same transaction. This is
+a flow of its own beside `AsyncIdempotencyCoordinator`, and the decorator does not use it.
+
+```python
+from idempotency_kit.infra.storage.postgres.aio import PostgresTransactionalCoordinator, idempotency_table
+
+idempotency_records = idempotency_table(Base.metadata)   # create it with a migration
+coordinator = PostgresTransactionalCoordinator(idempotency_records, IdempotencyDomainService())
+
+async with sessions.begin() as session:                  # AsyncSession, or an AsyncConnection
+    order = await coordinator.coordinate(
+        session, "order.create", key, 3600, PydanticResultAdapter(OrderDTO),
+        create_order, session, dto,                      # the action, then its arguments
+        idempotency_fingerprint=fingerprint_of(dto=dto),
+    )
+```
+
+| Name | Signature |
+|---|---|
+| `idempotency_table` | `(metadata, name="idempotency_records", *, schema=None) -> Table` |
+| `PostgresTransactionalCoordinator` | `(table, domain_service, *, metrics=None, in_flight="wait")`; `in_flight` is `"wait"` or `"raise"`, there is no `"run"` |
+| `.coordinate` | `(connection, operation, idempotency_key, ttl_seconds, adapter, action, /, *args, idempotency_fingerprint=None, **kwargs)` |
+| `.delete_expired` | `(connection, *, limit=10_000) -> int`; run it periodically, PostgreSQL expires nothing |
+
+It commits nothing: the caller does. The action must write through the same session, and runs in a
+savepoint, so an exception undoes its writes and the record together. A second caller waits on an
+advisory lock until the first transaction ends; bound that with `SET LOCAL lock_timeout`. Nothing is
+swallowed: database errors are SQLAlchemy's, and an undecodable record raises `IdempotencyError`
+instead of running the action again. So rules 2, 6, 7, 11, 13 and 14 below, where they say that
+trouble is logged and the action runs or stays uncached, are about `AsyncIdempotencyCoordinator`
+only. Do not write a repository on your session for that coordinator: it renews the reservation
+from a task beside the action, and a session cannot be used from two tasks at once.
 
 ### Metrics
 
@@ -586,6 +623,7 @@ Fetch a page when the task is the one named beside it.
 | [Home](index.md) | placing the library — what it is for, the four shapes of caller |
 | [Quick Start](quickstart.md) | the first integration, and what makes a good key |
 | [User Guide](user_guide.md) | in-flight handling and the lease, fingerprints and key reuse, bulk operations, graceful degradation, Dishka wiring, worked services |
+| [In your PostgreSQL transaction](postgres.md) | the effect is a write to PostgreSQL and the record has to commit with it: table, waiting, cleanup, isolation levels |
 | [Architecture](architecture.md) | the layers, the request-flow diagrams, the cluster reasoning |
 | [API Reference](api_reference.md) | an exact field, default or constructor argument |
 | [Testing](testing_conventions.md) | writing tests against this library, or contributing to it |
