@@ -111,6 +111,23 @@ Redis implementation of the repository protocol.
   - `metrics` (IdempotencyMetricsProtocol, optional): Metrics collector. (**keyword-only**)
 - **Storage**: `SET key value EX ttl NX` for `save`, the same without `NX` for `replace`, `GET` for `get`, `MGET` for `get_many` — one per hash slot, via `mget_nonatomic`, on a `RedisCluster`.
 
+### idempotency_table
+`idempotency_table(metadata, name="idempotency_records", *, schema=None) -> sqlalchemy.Table`, from `idempotency_kit.infra.storage.postgres.aio`.
+
+Defines the records table on the application's `MetaData`: primary key `(operation, idempotency_key)`, `result` as `json`, `fingerprint`, `created_at`, and `expires_at` with an index.
+
+### PostgresTransactionalCoordinator
+Runs an action once per key, with the record in the caller's PostgreSQL transaction. From `idempotency_kit.infra.storage.postgres.aio`; guide: [In your PostgreSQL transaction](postgres.md).
+
+- **Constructor**:
+  - `table` (`sqlalchemy.Table`): The table from `idempotency_table`.
+  - `domain_service` (IdempotencyDomainService): Record factory and TTL bounds.
+  - `metrics` (IdempotencyMetricsProtocol, optional): Metrics collector. (**keyword-only**)
+  - `in_flight` (`"wait" | "raise"`, default: `"wait"`): What a second caller gets while the first one's transaction is open: wait for it to end, or `IdempotencyInProgressError` at once. (**keyword-only**)
+- **Methods**:
+  - `coordinate(connection, operation, idempotency_key, ttl_seconds, adapter, action, /, *args, idempotency_fingerprint=None, **kwargs)`: Runs the action in a savepoint and writes the record after it, or returns the stored result. `connection` is an `AsyncSession` or an `AsyncConnection`; the caller commits. Everything after the six positional-only arguments goes to the action except `idempotency_fingerprint`. Raises `IdempotencyValidationError`, `IdempotencyInvalidTTLError`, `IdempotencyInProgressError`, `IdempotencyKeyReuseError`, `IdempotencyKeyCollisionError` when something else wrote the record, and `IdempotencyError` when the stored result cannot be decoded. Database errors are SQLAlchemy's own.
+  - `delete_expired(connection, *, limit=10_000) -> int`: Deletes up to `limit` expired records and returns how many; the caller commits.
+
 ## Exceptions
 
 - **`IdempotencyError(message)`**: Base library exception.

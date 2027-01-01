@@ -16,6 +16,7 @@ except ImportError:
 
 from fakeredis.aioredis import FakeRedis
 from redis.asyncio import Redis as AsyncRedisClient
+from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
 
@@ -54,6 +55,17 @@ async def redis_client(redis_container: RedisContainer) -> AsyncGenerator[AsyncR
     with suppress(Exception):
         await client.flushdb()  # type: ignore[attr-defined]
     await client.aclose()
+
+
+@pytest.fixture(scope="session")
+def postgres_container() -> Generator[PostgresContainer, None, None]:
+    """Start a PostgreSQL container for the test session."""
+    if not is_docker_available():
+        pytest.skip("Docker is not available, skipping integration tests that require it.")
+
+    # Without a lock timeout, a broken coordinator hangs the run instead of failing a test.
+    with PostgresContainer("postgres:17-alpine").with_command("postgres -c lock_timeout=5s") as postgres:
+        yield postgres
 
 
 @pytest_asyncio.fixture

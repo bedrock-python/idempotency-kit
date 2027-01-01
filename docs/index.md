@@ -13,6 +13,7 @@ Idempotency keys for async Python: one execution per key, and the stored result 
 - **Type-Safe**: full type hints with Pydantic validation
 - **Async First**: built for asyncio applications
 - **Fails open or closed**: by default a Redis outage runs the action unreserved; `on_storage_error="raise"` refuses instead
+- **Transactional on PostgreSQL**: the record can be committed [together with your own rows](postgres.md), or not at all
 - **Observable**: built-in metrics
 - **Bulk Operations**: batch get, save and delete
 - **Redis Cluster**: compatible with distributed Redis
@@ -25,8 +26,8 @@ Something else is probably the better fit when:
 
 - **You only need `Idempotency-Key` on a few HTTP endpoints.** A middleware that caches the response by header is less to wire. There are several for ASGI frameworks, and [django-idempotency-key](https://github.com/yoyowallet/django-idempotency-key) for Django.
 - **The write already has a natural key.** If the effect can be an `INSERT ... ON CONFLICT DO NOTHING` on a unique constraint, the database is your idempotency layer and a second store adds nothing.
-- **A repeat is unacceptable even when Redis is down.** The reservation is a lease, and by default a store outage runs the action unreserved. For a charge or an email that nothing downstream deduplicates, set `on_storage_error="raise"`, or keep the idempotency record in the same database transaction as the effect.
-- **Your code is synchronous, or your store is not Redis.** There is no sync API, and another store means implementing the repository protocol.
+- **A repeat is unacceptable even when Redis is down.** The reservation is a lease, and by default a store outage runs the action unreserved. For a charge or an email that nothing downstream deduplicates, set `on_storage_error="raise"`, or, when the effect is a write to PostgreSQL, keep the record [in the same transaction](postgres.md).
+- **Your code is synchronous, or your store is neither Redis nor PostgreSQL.** There is no sync API, and another store means implementing the repository protocol.
 
 ## Installation
 
@@ -37,11 +38,14 @@ pip install idempotency-kit
 # With Redis support (recommended)
 pip install idempotency-kit[redis]
 
+# With the record in your own PostgreSQL transaction
+pip install idempotency-kit[postgres]
+
 # With Dishka DI
 pip install idempotency-kit[dishka,redis]
 ```
 
-**Requirements:** Python 3.11+, Redis 6+
+**Requirements:** Python 3.11+, and Redis 6+ or PostgreSQL with SQLAlchemy 2
 
 ## Quick Example
 

@@ -16,6 +16,7 @@ The core domain has **minimal dependencies** (Pydantic for models and validation
 ### 2. Infrastructure Layer (`idempotency_kit.infra`)
 This layer contains concrete implementations of the protocols defined in the Core layer.
 - **Redis Storage**: `RedisAsyncIdempotencyRepository` implements the repository protocol using Redis as a backend.
+- **PostgreSQL, in the caller's transaction**: `PostgresTransactionalCoordinator` is a flow of its own, not a repository. A repository on the caller's session could not work under `AsyncIdempotencyCoordinator`, which renews its reservation from a task beside the action and runs the action unprotected when the store fails. See [In your PostgreSQL transaction](postgres.md).
 
 ## Dependency Rule
 Dependencies always point inwards:
@@ -187,6 +188,7 @@ its reservation, and at-least-once when storage is down, because the coordinator
 action unreserved rather than failing the request — or, with `on_storage_error="raise"`,
 no execution and an `IdempotencyStorageError` the caller turns into a 503 (see Failing
 closed in the User Guide). It is not exactly-once: the reservation is a lease, not a lock.
+For writes to PostgreSQL, [one transaction for the record and the effect](postgres.md) closes that gap.
 
 ## Redis Key Format
 
